@@ -1,4 +1,4 @@
-import type { PriceCalendar, WatchInput, WatchKind, WatchMatch } from "../core/watch";
+import type { DateMode, PriceCalendar, RefInput, WatchInput, WatchKind, WatchMatch } from "../core/watch";
 import { isoDay } from "./db";
 
 export interface WatchRow {
@@ -19,6 +19,11 @@ export interface WatchRow {
   last_error: string | null;
   results_json: string;
   calendar_json: string;
+  date_mode: string;
+  horizon_months: number;
+  nights_min: number;
+  nights_max: number;
+  ref_discount: number;
 }
 
 export interface Watch extends WatchInput {
@@ -51,14 +56,19 @@ export function rowToWatch(r: WatchRow): Watch {
     id: r.id,
     name: r.name,
     kind: r.kind as WatchKind,
+    dateMode: (r.date_mode === "flexible" ? "flexible" : "fixed") as DateMode,
     origins: csv(r.origins),
     destinations: csv(r.destinations),
     departDate: r.depart_date,
     departFlex: r.depart_flex,
     returnDate: r.return_date,
     returnFlex: r.return_flex,
+    horizonMonths: r.horizon_months ?? 6,
+    nightsMin: r.nights_min ?? 0,
+    nightsMax: r.nights_max ?? 0,
     maxPrice: r.max_price,
     maxStops: r.max_stops,
+    refDiscount: r.ref_discount ?? 15,
     active: r.active === 1,
     createdAt: r.created_at,
     lastCheckedAt: r.last_checked_at,
@@ -80,6 +90,11 @@ function inputParams(w: WatchInput) {
     w.returnFlex,
     w.maxPrice,
     w.maxStops,
+    w.dateMode,
+    w.horizonMonths,
+    w.nightsMin,
+    w.nightsMax,
+    w.refDiscount,
   ];
 }
 
@@ -97,8 +112,8 @@ export async function createWatch(db: D1Database, w: WatchInput, now: Date): Pro
   const row = await db
     .prepare(
       `INSERT INTO watches (name, kind, origins, destinations, depart_date, depart_flex, return_date, return_flex,
-         max_price, max_stops, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id`,
+         max_price, max_stops, date_mode, horizon_months, nights_min, nights_max, ref_discount, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id`,
     )
     .bind(...inputParams(w), now.toISOString())
     .first<{ id: number }>();
@@ -112,8 +127,9 @@ export async function updateWatch(db: D1Database, id: number, w: WatchInput): Pr
       .prepare(
         `UPDATE watches SET name = ?1, kind = ?2, origins = ?3, destinations = ?4, depart_date = ?5, depart_flex = ?6,
            return_date = ?7, return_flex = ?8, max_price = ?9, max_stops = ?10,
+           date_mode = ?11, horizon_months = ?12, nights_min = ?13, nights_max = ?14, ref_discount = ?15,
            results_json = '[]', calendar_json = '{}', last_checked_at = NULL, last_error = NULL
-         WHERE id = ?11`,
+         WHERE id = ?16`,
       )
       .bind(...inputParams(w), id),
     db.prepare(`DELETE FROM watch_alerts WHERE watch_id = ?1`).bind(id),
@@ -132,6 +148,7 @@ export async function deleteWatch(db: D1Database, id: number): Promise<boolean> 
     db.prepare(`DELETE FROM watches WHERE id = ?1`).bind(id),
     db.prepare(`DELETE FROM watch_alerts WHERE watch_id = ?1`).bind(id),
     db.prepare(`DELETE FROM watch_history WHERE watch_id = ?1`).bind(id),
+    db.prepare(`DELETE FROM watch_refs WHERE watch_id = ?1`).bind(id),
   ]);
   return (res[0]?.meta.changes ?? 0) > 0;
 }
@@ -195,4 +212,31 @@ export async function watchHistory(db: D1Database, id: number): Promise<Array<{ 
     .bind(id)
     .all<{ day: string; min_price: number }>();
   return results;
+}
+
+export interface RefRow {
+  id: number;
+  price: number;
+  seen_on: string;
+  note: string;
+}
+
+export async function listRefs(db: D1Database, watchId: number): Promise<RefRow[]> {
+  const { results } = await db
+    .prepare(`SELECT id, price, seen_on, note FROM watch_refs WHERE watch_id = ?1 ORDER BY seen_on DESC, id DESC`)
+    .bind(watchId)
+    .all<RefRow>();
+  return results;
+}
+
+export async function addRef(db: D1Database, watchId: number, r: RefInput, now: Date): Promise<void> {
+  await db
+    .prepare(`INSERT INTO watch_refs (watch_id, price, seen_on, note, created_at) VALUES (?1, ?2, ?3, ?4, ?5)`)
+    .bind(watchId, r.price, r.seenOn, r.note, now.toISOString())
+    .run();
+}
+
+export async function deleteRef(db: D1Database, watchId: number, refId: number): Promise<boolean> {
+  const res = await db.prepare(`DELETE FROM watch_refs WHERE id = ?1 AND watch_id = ?2`).bind(refId, watchId).run();
+  return res.meta.changes > 0;
 }

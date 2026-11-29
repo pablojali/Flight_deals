@@ -57,13 +57,16 @@ export async function sendTelegram(
 export function formatWatchMessage(
   watchName: string,
   m: { origin: string; destination: string; price: number; currency: string; airline: string; departAt: string; returnAt: string; transfers: number; returnTransfers: number; link: string },
-  reason: "under_max" | "new_low",
-  maxPrice: number | null,
+  reason: "under_max" | "below_ref" | "new_low",
+  info: { maxPrice: number | null; refMedian: number | null },
 ): string {
+  const name = escapeHtml(watchName);
   const head =
     reason === "under_max"
-      ? `🔔 <b>${escapeHtml(watchName)}</b>: por debajo de ${maxPrice} ${m.currency}`
-      : `📉 <b>${escapeHtml(watchName)}</b>: nuevo precio mínimo`;
+      ? `🔔 <b>${name}</b>: por debajo de ${info.maxPrice} ${m.currency}`
+      : reason === "below_ref"
+        ? `💡 <b>${name}</b>: ${Math.round((1 - m.price / info.refMedian!) * 100)}% por debajo de tus referencias (~${Math.round(info.refMedian!)} ${m.currency})`
+        : `📉 <b>${name}</b>: nuevo precio mínimo`;
   const stops = (n: number) => (n === 0 ? "directo" : `${n} escala${n > 1 ? "s" : ""}`);
   const gf = googleFlightsLink(m.origin, m.destination, m.departAt, m.returnAt);
   const links = [m.link ? `<a href="${escapeHtml(m.link)}">Ver oferta</a>` : "", `<a href="${escapeHtml(gf)}">Google Flights</a>`];

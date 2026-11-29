@@ -77,7 +77,24 @@
             <small class="hint" id="dest-hint"></small>
           </div>
 
-          <div class="grid-2">
+          <div class="segmented" role="radiogroup" aria-label="Fechas">
+            <label><input type="radio" name="dateMode" value="fixed" checked><span>Fechas concretas<small>ida y vuelta ± días</small></span></label>
+            <label><input type="radio" name="dateMode" value="flexible"><span>Fechas flexibles<small>vigilar durante meses</small></span></label>
+          </div>
+
+          <div class="grid-3" id="flex-dates" hidden>
+            <label class="field">Vigilar los próximos
+              <select name="horizonMonths"></select>
+            </label>
+            <label class="field">Noches mínimas
+              <input type="number" name="nightsMin" min="0" max="60" step="1" inputmode="numeric">
+            </label>
+            <label class="field">Noches máximas
+              <input type="number" name="nightsMax" min="0" max="60" step="1" inputmode="numeric">
+            </label>
+          </div>
+
+          <div class="grid-2" id="fixed-dates">
             <fieldset class="field">
               <legend>Ida</legend>
               <div class="row">
@@ -97,6 +114,16 @@
           <div class="grid-2">
             <label class="field">Precio máximo ida y vuelta (€)
               <input type="number" name="maxPrice" min="1" max="20000" step="1" inputmode="numeric" placeholder="Vacío = avisar de nuevos mínimos">
+            </label>
+            <label class="field">Avisar si baja de mis precios de referencia
+              <select name="refDiscount">
+                <option value="10">un 10 %</option>
+                <option value="15" selected>un 15 %</option>
+                <option value="20">un 20 %</option>
+                <option value="25">un 25 %</option>
+                <option value="30">un 30 %</option>
+              </select>
+              <small class="hint">Apunta tus precios de referencia en la tarjeta de la alerta, una vez creada.</small>
             </label>
             <label class="field" id="stops-field" hidden>Escalas máximas
               <select name="maxStops">
@@ -127,6 +154,9 @@
         </label>
         <label>Tipo de viaje
           <select name="mode" id="mode"><option value="">Todos</option></select>
+        </label>
+        <label>Destino
+          <select id="dest-filter"><option value="">Todos</option></select>
         </label>
         <label>Precio máx.
           <select name="maxPrice" id="maxPrice">
@@ -166,6 +196,7 @@
         <a class="btn primary buy" target="_blank" rel="noopener">Ver oferta</a>
         <a class="btn gf" target="_blank" rel="noopener">Google Flights</a>
       </div>
+      <button type="button" class="btn sm watch-dest">🔔 Vigilar este destino</button>
     </article>
   </template>
 
@@ -203,6 +234,19 @@
           <span class="cal-key"><span class="sw-window"></span>Tus fechas</span>
         </div>
         <div class="cal-months"></div>
+      </details>
+
+      <details class="refs-box">
+        <summary>Mis precios de referencia <span class="refs-sum muted"></span></summary>
+        <p class="refs-note muted"></p>
+        <ul class="refs-list"></ul>
+        <form class="refs-form">
+          <input type="number" name="price" min="1" max="20000" step="1" inputmode="numeric" placeholder="Precio €" aria-label="Precio ida y vuelta en euros" required>
+          <input type="text" name="note" maxlength="60" placeholder="Dónde: Iberia, Google Flights…" aria-label="Dónde lo viste">
+          <input type="date" name="seenOn" aria-label="Fecha en que lo viste">
+          <button type="submit" class="btn sm primary">Añadir</button>
+        </form>
+        <p class="error refs-error" hidden></p>
       </details>
 
       <ol class="results"></ol>

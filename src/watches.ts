@@ -1,4 +1,4 @@
-import { buildCalendar, collectMatches, isExpired, pickAlerts, planQueries, WATCH_LIMITS } from "./core/watch";
+import { buildCalendar, collectMatches, isExpired, pickAlerts, planQueries, referenceMedian, WATCH_LIMITS } from "./core/watch";
 import { formatWatchMessage, sendTelegram } from "./notify/telegram";
 import { makeSource } from "./scan";
 import { SourceError, type FlightSource } from "./sources/types";
@@ -18,7 +18,8 @@ export interface WatchCheckResult {
 
 /** Comprueba una alerta: consulta la fuente, guarda resultados y avisa por Telegram si toca. */
 export async function checkWatch(env: Env, w: store.Watch, source: FlightSource, now: Date): Promise<WatchCheckResult> {
-  const queries = planQueries(w);
+  const today = isoDay(now);
+  const queries = planQueries(w, today);
   const offers = [];
   const errors: string[] = [];
   for (const q of queries) {
@@ -30,17 +31,18 @@ export async function checkWatch(env: Env, w: store.Watch, source: FlightSource,
     }
   }
 
-  const matches = collectMatches(offers, w);
+  const matches = collectMatches(offers, w, today);
   const error = errors.length ? errors.slice(0, 3).join(" | ") : null;
-  await store.saveCheck(env.DB, w.id, matches, error, now, WATCH_LIMITS.keepResults, buildCalendar(offers, w));
+  await store.saveCheck(env.DB, w.id, matches, error, now, WATCH_LIMITS.keepResults, buildCalendar(offers, w, today));
 
   let alerts = 0;
   if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && matches.length) {
-    const toSend = pickAlerts(matches, w, await store.alertedPrices(env.DB, w.id));
+    const refMedian = referenceMedian((await store.listRefs(env.DB, w.id)).map((r) => r.price));
+    const toSend = pickAlerts(matches, w, await store.alertedPrices(env.DB, w.id), refMedian);
     const sent = [];
     for (const { match, reason } of toSend) {
       try {
-        await sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, formatWatchMessage(w.name, match, reason, w.maxPrice));
+        await sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, formatWatchMessage(w.name, match, reason, { maxPrice: w.maxPrice, refMedian }));
         sent.push(match);
       } catch (e) {
         console.error(JSON.stringify({ event: "watch_telegram_error", id: w.id, error: String(e) }));
@@ -70,7 +72,7 @@ export async function runWatches(env: Env, opts: { budget?: number; now?: Date; 
       await store.setWatchActive(env.DB, w.id, false);
       continue;
     }
-    const cost = planQueries(w).length;
+    const cost = planQueries(w, today).length;
     if (cost > budget) continue;
     budget -= cost;
     results.push(await checkWatch(env, w, source, now));

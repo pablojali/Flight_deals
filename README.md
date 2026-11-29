@@ -8,6 +8,9 @@ Dos formas de usarlo, ambas con avisos por Telegram:
 - **Mis alertas**: defines salida (aeropuertos locales y/o hubs como BCN, MAD, PAR), destino (o *cualquiera*),
   fechas de ida y vuelta con ± días de margen y, opcionalmente, un precio máximo. Hay dos tipos:
   *Europa low-cost* (solo directos) y *Larga distancia* (con escalas, p. ej. `BUE` para Argentina).
+  Con **fechas flexibles** vigilas un destino durante meses (p. ej. "Buenos Aires, 14–28 noches, próximos 6 meses");
+  desde el radar, el botón *Vigilar este destino* la crea rellenada. En cada alerta puedes apuntar
+  **tus precios de referencia** (los que ves en otras webs): te avisa cuando algo baja un X % de su mediana.
   Cada alerta incluye un **calendario de precios por día** (el más barato saliendo cada día, para estancias parecidas). Se comprueban cada hora; avisa cuando un vuelo baja de tu máximo o, sin máximo, cuando aparece un nuevo mínimo.
 - **Radar automático**: sin configurar nada, aprende el **precio normal** de cada ruta directa y avisa cuando
   un viaje cae claramente por debajo, siempre que el **horario sea aprovechable**.
@@ -31,7 +34,7 @@ Todos los umbrales están en [`src/config.ts`](src/config.ts).
 ```
 Cron radar (3 h) / alertas (1 h) ─▶ Worker ─▶ Travelpayouts API
                      │
-                     ├─▶ D1: observations · deals · scan_runs · watches · watch_alerts · watch_history
+                     ├─▶ D1: observations · deals · scan_runs · watches · watch_alerts · watch_history · watch_refs
                      ├─▶ Telegram
                      └─▶ /api/* + interfaz estática (public/)
 ```
@@ -46,6 +49,8 @@ Cron radar (3 h) / alertas (1 h) ─▶ Worker ─▶ Travelpayouts API
 | `GET/POST /api/watches` | Listar / crear alertas personalizadas (requiere token) |
 | `PUT/DELETE /api/watches/:id` | Editar / borrar una alerta (requiere token) |
 | `POST /api/watches/:id/check` · `POST /api/watches/:id/active` · `GET /api/watches/:id/history` | Comprobar ya, pausar/activar, evolución del precio |
+| `GET/POST /api/watches/:id/refs` · `DELETE /api/watches/:id/refs/:refId` | Tus precios de referencia |
+| `GET /api/places?q=buenos` | Buscar códigos IATA por ciudad o país |
 
 ## Desarrollo local (sin claves, con datos sintéticos)
 

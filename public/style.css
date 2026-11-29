@@ -197,6 +197,22 @@ input, select {
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .spark-caption { margin: -4px 0 0; font-size: 0.78rem; }
 
+.grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
+/* ─── precios de referencia ─── */
+.refs-box { border-top: 1px solid var(--border); padding-top: 8px; }
+.refs-box summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+.refs-note { font-size: 0.8rem; margin: 8px 0; }
+.refs-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.refs-list li {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px;
+  border-radius: 999px; background: var(--surface-2); font-size: 0.8rem;
+}
+.refs-list .link-btn { font-size: 0.75rem; padding: 2px 6px; }
+.refs-form { display: grid; gap: 8px; grid-template-columns: 110px 1fr 150px auto; }
+.refs-form input { font-size: 0.85rem; padding: 6px 8px; }
+@media (max-width: 560px) { .refs-form { grid-template-columns: 1fr 1fr; } }
+
 /* ─── calendario de precios ─── */
 .cal-box { border-top: 1px solid var(--border); padding-top: 8px; }
 .cal-box summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
@@ -272,6 +288,7 @@ a.cal-day:hover, a.cal-day:focus-visible { outline: 2px solid var(--accent); out
 .normal { color: var(--good); font-size: 0.9rem; font-weight: 600; }
 .links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
 .links .btn { flex: 1; }
+.watch-dest { align-self: flex-start; }
 
 @media (max-width: 480px) {
   .result { grid-template-columns: 56px 1fr; }

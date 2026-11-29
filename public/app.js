@@ -16,7 +16,7 @@ const DEST_HINTS = {
 };
 const TOKEN_KEY = "fd-admin-token";
 
-const state = { token: "", modes: {}, origins: [], watches: [], editingId: null };
+const state = { token: "", modes: {}, origins: [], watches: [], names: {}, deals: [], editingId: null, pendingPrefill: null };
 
 // ───────────────────────── utilidades ─────────────────────────
 
@@ -75,6 +75,13 @@ async function api(path, { method = "GET", body, auth = false } = {}) {
   return data;
 }
 
+/** "MRS Marsella" si conocemos la ciudad; si no, solo el código. */
+function named(code) {
+  const n = state.names[code] ?? AIRPORTS[code];
+  return n ? `${code} ${n}` : code;
+}
+const routeText = (o, d) => `${named(o)} → ${named(d)}`;
+
 // ───────────────────────── pestañas ─────────────────────────
 
 function showTab(name) {
@@ -101,6 +108,10 @@ async function login(token) {
     store("set", token);
     setLoggedIn(true);
     $("#login-error").hidden = true;
+    if (state.pendingPrefill) {
+      openForm(null, state.pendingPrefill);
+      state.pendingPrefill = null;
+    }
     return true;
   } catch (e) {
     state.token = "";
@@ -116,8 +127,9 @@ async function login(token) {
 // ───────────────────────── alertas ─────────────────────────
 
 async function loadWatches() {
-  const { watches } = await api("/api/watches", { auth: true });
+  const { watches, names } = await api("/api/watches", { auth: true });
   state.watches = watches;
+  Object.assign(state.names, names);
   renderWatches();
 }
 
@@ -138,34 +150,45 @@ function watchCard(w) {
   if (!w.active) card.classList.add("is-paused");
 
   $(".watch-name", node).textContent = w.name;
-  const route = `${w.origins.join(", ")} → ${w.destinations.length ? w.destinations.join(", ") : "cualquier destino"}`;
-  $(".watch-route", node).textContent = route;
-  $(".watch-route", node).hidden = route === w.name;
+  const autoName = `${w.origins.join(", ")} → ${w.destinations.length ? w.destinations.join(", ") : "cualquier destino"}`;
+  $(".watch-route", node).textContent =
+    `${w.origins.map(named).join(", ")} → ${w.destinations.length ? w.destinations.map(named).join(", ") : "cualquier destino"}`;
+  $(".watch-route", node).hidden = autoName === w.name && w.origins.every((c) => !state.names[c]);
   $(".kind", node).textContent = w.kind === "longhaul" ? "Larga distancia" : "Europa";
   $(".paused", node).hidden = w.active;
 
   const flex = (n) => (n ? ` ±${n}` : "");
+  const dates =
+    w.dateMode === "flexible"
+      ? [`cualquier fecha en los próximos ${w.horizonMonths} meses`, `${w.nightsMin}–${w.nightsMax} noches`]
+      : [`ida ${fmtDay(w.departDate)}${flex(w.departFlex)}`, `vuelta ${fmtDay(w.returnDate)}${flex(w.returnFlex)}`];
+  const when = [];
+  if (w.maxPrice) when.push(`por debajo de ${w.maxPrice} €`);
+  if (w.refThreshold) when.push(`por debajo de ${w.refThreshold} € (tus referencias −${w.refDiscount} %)`);
   const criteria = [
-    `ida ${fmtDay(w.departDate)}${flex(w.departFlex)}`,
-    `vuelta ${fmtDay(w.returnDate)}${flex(w.returnFlex)}`,
-    w.maxPrice ? `avisa por debajo de ${w.maxPrice} €` : "avisa de nuevos mínimos",
+    ...dates,
+    when.length ? `avisa ${when.join(" o ")}` : "avisa de nuevos mínimos",
     w.maxStops === 0 ? "solo directos" : `hasta ${stopsText(w.maxStops)}`,
   ];
+  if (w.dateMode === "flexible") $(".kind", node).textContent += " · flexible";
   $(".watch-criteria", node).textContent = criteria.join(" · ");
 
   const [best, ...rest] = w.results;
   if (best) {
     $(".best-price", node).textContent = `${best.price} €`;
-    if (w.maxPrice && best.price <= w.maxPrice) $(".best-price", node).classList.add("is-good");
+    const limit = Math.max(w.maxPrice ?? 0, w.refThreshold ?? 0);
+    if (limit && best.price <= limit) $(".best-price", node).classList.add("is-good");
     $(".best-detail", node).textContent =
-      `${best.origin} → ${best.destination} · ${best.airline || "—"} · ${fmtDay(best.departAt)} → ${fmtDay(best.returnAt)} · ${stopsText(Math.max(best.transfers, best.returnTransfers))}`;
+      `${routeText(best.origin, best.destination)} · ${best.airline || "—"} · ${fmtDay(best.departAt)} → ${fmtDay(best.returnAt)} · ${stopsText(Math.max(best.transfers, best.returnTransfers))}`;
     for (const r of [best, ...rest].slice(0, 5)) $(".results", node).append(resultRow(r));
   } else {
     $(".best", node).hidden = true;
     $(".results", node).hidden = true;
     $(".watch-empty", node).hidden = false;
     $(".watch-empty", node).textContent = w.lastCheckedAt
-      ? "Sin vuelos en esas fechas por ahora. Los datos de precios se renuevan con las búsquedas de otros viajeros; vuelve a mirar en unas horas o amplía el margen de días."
+      ? w.dateMode === "flexible"
+        ? "Sin vuelos guardados para este destino todavía. Los datos se renuevan con las búsquedas de otros viajeros; prueba también a añadir hubs como BCN, MAD o PAR."
+        : "Sin vuelos en esas fechas por ahora. Los datos de precios se renuevan con las búsquedas de otros viajeros; vuelve a mirar en unas horas o amplía el margen de días."
       : "Buscando…";
   }
 
@@ -176,6 +199,7 @@ function watchCard(w) {
   $(".checked", node).textContent = timeAgo(w.lastCheckedAt);
   $('[data-act="toggle"]', node).textContent = w.active ? "Pausar" : "Activar";
 
+  renderRefs(card, w);
   renderCalendar(card, w);
   loadSparkline(card, w.id);
   return node;
@@ -207,8 +231,10 @@ function renderCalendar(card, w) {
   const bin = (price) => 5 - Math.min(4, Math.floor((sorted.indexOf(price) / sorted.length) * 5));
   const min = sorted[0];
   const byDate = new Map(days.map((d) => [d.date, d]));
-  const winFrom = shiftDay(w.departDate, -w.departFlex);
-  const winTo = shiftDay(w.departDate, w.departFlex);
+  const fixed = w.dateMode !== "flexible";
+  const winFrom = fixed ? shiftDay(w.departDate, -w.departFlex) : "";
+  const winTo = fixed ? shiftDay(w.departDate, w.departFlex) : "";
+  $(".cal-key", box).hidden = !fixed;
   const today = new Date().toISOString().slice(0, 10);
 
   $(".cal-sum", box).textContent = `· desde ${min} €`;
@@ -241,7 +267,7 @@ function renderCalendar(card, w) {
       const d = byDate.get(date);
       const cell = document.createElement(d ? "a" : "span");
       cell.className = "cal-day";
-      if (date >= winFrom && date <= winTo) cell.classList.add("in-window");
+      if (fixed && date >= winFrom && date <= winTo) cell.classList.add("in-window");
       const num = document.createElement("span");
       num.className = "cal-n";
       num.textContent = String(n);
@@ -259,7 +285,7 @@ function renderCalendar(card, w) {
           tag.textContent = "mín";
           cell.append(tag);
         }
-        const info = `${fmtDay(d.date)} → ${fmtDay(d.returnAt)} · ${d.nights} noche${d.nights === 1 ? "" : "s"} · ${d.price} € · ${d.origin}→${d.destination} · ${d.airline || "—"} · ${stopsText(d.stops)}`;
+        const info = `${fmtDay(d.date)} → ${fmtDay(d.returnAt)} · ${d.nights} noche${d.nights === 1 ? "" : "s"} · ${d.price} € · ${routeText(d.origin, d.destination)} · ${d.airline || "—"} · ${stopsText(d.stops)}`;
         cell.title = info;
         cell.setAttribute("aria-label", info);
         cell.href = googleFlights(d.origin, d.destination, d.date, d.returnAt);
@@ -275,10 +301,79 @@ function renderCalendar(card, w) {
   }
 }
 
+/** Precios de referencia que apuntas a mano. */
+function renderRefs(card, w) {
+  const box = $(".refs-box", card);
+  const refs = w.refs ?? [];
+  $(".refs-sum", box).textContent = refs.length
+    ? `· ${refs.length} precio${refs.length > 1 ? "s" : ""} · mediana ${Math.round(w.refMedian)} €`
+    : "· ninguno todavía";
+  $(".refs-note", box).textContent = refs.length
+    ? `Te aviso si encuentro algo por debajo de ${w.refThreshold} € (−${w.refDiscount} % de tu mediana).`
+    : "Apunta precios que veas en otras webs, agencias o aerolíneas para este viaje. Con ellos calculo tu «precio normal» y te aviso cuando algo baje claramente.";
+  const list = $(".refs-list", box);
+  list.replaceChildren();
+  for (const r of refs) {
+    const li = document.createElement("li");
+    const txt = document.createElement("span");
+    txt.textContent = `${r.price} € · ${fmtDay(r.seen_on)}${r.note ? ` · ${r.note}` : ""}`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "link-btn";
+    del.dataset.refId = r.id;
+    del.textContent = "quitar";
+    del.setAttribute("aria-label", `Quitar referencia de ${r.price} €`);
+    li.append(txt, del);
+    list.append(li);
+  }
+  const form = $(".refs-form", box);
+  form.elements.seenOn.max = new Date().toISOString().slice(0, 10);
+  if (state.openRefs === w.id) box.open = true;
+}
+
+async function refsSubmit(ev) {
+  const form = ev.target.closest(".refs-form");
+  if (!form) return;
+  ev.preventDefault();
+  const card = form.closest(".watch");
+  const id = Number(card.dataset.id);
+  const err = $(".refs-error", card);
+  err.hidden = true;
+  const btn = $("button", form);
+  btn.disabled = true;
+  try {
+    await api(`/api/watches/${id}/refs`, {
+      method: "POST",
+      auth: true,
+      body: { price: Number(form.elements.price.value), note: form.elements.note.value, seenOn: form.elements.seenOn.value },
+    });
+    state.openRefs = id;
+    await loadWatches();
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+    btn.disabled = false;
+  }
+}
+
+async function refsDelete(btn) {
+  const card = btn.closest(".watch");
+  const id = Number(card.dataset.id);
+  btn.disabled = true;
+  try {
+    await api(`/api/watches/${id}/refs/${btn.dataset.refId}`, { method: "DELETE", auth: true });
+    state.openRefs = id;
+    await loadWatches();
+  } catch (e) {
+    alert(`No se pudo quitar: ${e.message}`);
+    btn.disabled = false;
+  }
+}
+
 function resultRow(r) {
   const node = $("#result-row").content.cloneNode(true);
   $(".r-price", node).textContent = `${r.price} €`;
-  $(".r-route", node).textContent = `${r.origin} → ${r.destination} · ${r.airline || "—"} · ${stopsText(Math.max(r.transfers, r.returnTransfers))}`;
+  $(".r-route", node).textContent = `${routeText(r.origin, r.destination)} · ${r.airline || "—"} · ${stopsText(Math.max(r.transfers, r.returnTransfers))}`;
   $(".r-dates", node).textContent = `${fmtDate(r.departAt)} → ${fmtDate(r.returnAt)}`;
   const buy = $(".r-buy", node);
   if (safeHref(r.link)) buy.href = r.link;
@@ -308,6 +403,8 @@ async function loadSparkline(card, id) {
 }
 
 async function watchAction(ev) {
+  const refBtn = ev.target.closest("button[data-ref-id]");
+  if (refBtn) return refsDelete(refBtn);
   const btn = ev.target.closest("button[data-act]");
   if (!btn) return;
   const card = btn.closest(".watch");
@@ -481,13 +578,22 @@ function setKind(kind) {
   $("#dest-hint").textContent = DEST_HINTS[kind].hint;
 }
 
+function setDateMode(mode) {
+  const form = $("#watch-form");
+  form.elements.dateMode.value = mode;
+  $("#fixed-dates").hidden = mode !== "fixed";
+  $("#flex-dates").hidden = mode !== "flexible";
+  for (const name of ["departDate", "returnDate"]) form.elements[name].required = mode === "fixed";
+}
+
 function addDaysStr(days) {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
-function openForm(w = null) {
+/** `w` = alerta a editar; `prefill` = valores iniciales para una nueva (p. ej. desde el radar). */
+function openForm(w = null, prefill = null) {
   const form = $("#watch-form");
   form.reset();
   state.editingId = w ? w.id : null;
@@ -496,18 +602,25 @@ function openForm(w = null) {
   $("#form-error").hidden = true;
 
   const local = new Set(state.origins);
-  const origins = w ? w.origins : [state.origins[0]].filter(Boolean);
+  const p = w ?? prefill ?? {};
+  const origins = p.origins ?? [state.origins[0]].filter(Boolean);
   for (const cb of form.querySelectorAll('input[name="origin"]')) cb.checked = origins.includes(cb.value);
   form.elements.extraOrigins.value = origins.filter((o) => !local.has(o)).join(", ");
-  form.elements.name.value = w?.name ?? "";
-  form.elements.destinations.value = w?.destinations.join(", ") ?? "";
-  form.elements.departDate.value = w?.departDate ?? addDaysStr(30);
-  form.elements.returnDate.value = w?.returnDate ?? addDaysStr(33);
-  form.elements.departFlex.value = String(w?.departFlex ?? 2);
-  form.elements.returnFlex.value = String(w?.returnFlex ?? 2);
-  form.elements.maxPrice.value = w?.maxPrice ?? "";
-  form.elements.maxStops.value = String(w?.maxStops ?? 1);
-  setKind(w?.kind ?? "europe");
+  form.elements.name.value = p.name ?? "";
+  form.elements.destinations.value = (p.destinations ?? []).join(", ");
+  form.elements.departDate.value = p.departDate || addDaysStr(30);
+  form.elements.returnDate.value = p.returnDate || addDaysStr(33);
+  form.elements.departFlex.value = String(p.departFlex ?? 2);
+  form.elements.returnFlex.value = String(p.returnFlex ?? 2);
+  form.elements.maxPrice.value = p.maxPrice ?? "";
+  form.elements.maxStops.value = String(p.maxStops ?? 1);
+  form.elements.refDiscount.value = String(p.refDiscount ?? 15);
+  const kind = p.kind ?? "europe";
+  form.elements.horizonMonths.value = String(p.horizonMonths ?? 6);
+  form.elements.nightsMin.value = String(p.dateMode === "flexible" ? p.nightsMin : kind === "longhaul" ? 10 : 2);
+  form.elements.nightsMax.value = String(p.dateMode === "flexible" ? p.nightsMax : kind === "longhaul" ? 30 : 7);
+  setKind(kind);
+  setDateMode(p.dateMode ?? "fixed");
 
   form.hidden = false;
   $("#new-watch").hidden = true;
@@ -536,6 +649,11 @@ async function submitForm(ev) {
     returnFlex: Number(f.returnFlex.value),
     maxPrice: f.maxPrice.value === "" ? null : Number(f.maxPrice.value),
     maxStops: Number(f.maxStops.value),
+    dateMode: f.dateMode.value,
+    horizonMonths: Number(f.horizonMonths.value),
+    nightsMin: f.nightsMin.value,
+    nightsMax: f.nightsMax.value,
+    refDiscount: Number(f.refDiscount.value),
   };
 
   const btn = $("#save-form");
@@ -571,6 +689,8 @@ function buildForm() {
     label.append(cb, span);
     chips.append(label);
   }
+  const hz = $('select[name="horizonMonths"]');
+  for (const n of [1, 2, 3, 4, 6, 9, 12]) hz.append(option(String(n), `${n} mes${n > 1 ? "es" : ""}`));
   for (const name of ["departFlex", "returnFlex"]) {
     const sel = $(`select[name="${name}"]`);
     for (let i = 0; i <= 7; i++) sel.append(option(String(i), i === 0 ? "fecha exacta" : `± ${i} día${i > 1 ? "s" : ""}`));
@@ -585,7 +705,39 @@ function readFilters() {
   return params;
 }
 
+function fillDestFilter() {
+  const sel = $("#dest-filter");
+  const current = sel.value;
+  const dests = [...new Set(state.deals.map((d) => d.destination))].sort((a, b) =>
+    (state.names[a] ?? a).localeCompare(state.names[b] ?? b, "es"),
+  );
+  sel.replaceChildren(option("", "Todos"), ...dests.map((d) => option(d, state.names[d] ? `${state.names[d]} (${d})` : d)));
+  sel.value = dests.includes(current) ? current : "";
+}
+
+function watchDestination(d) {
+  const nights = Math.max(0, Math.round((Date.parse(d.return_at.slice(0, 10)) - Date.parse(d.depart_at.slice(0, 10))) / 86400000));
+  const prefill = {
+    kind: "europe",
+    dateMode: "flexible",
+    name: `${state.names[d.destination] ?? d.destination} desde ${state.names[d.origin] ?? d.origin}`,
+    origins: [d.origin],
+    destinations: [d.destination],
+    horizonMonths: 6,
+    nightsMin: Math.max(0, nights - 1),
+    nightsMax: nights + 2,
+  };
+  showTab("watches");
+  if (state.token) openForm(null, prefill);
+  else {
+    state.pendingPrefill = prefill;
+    $("#login-token").focus();
+  }
+}
+
 function renderDeals(deals) {
+  const dest = $("#dest-filter").value;
+  if (dest) deals = deals.filter((d) => d.destination === dest);
   const grid = $("#deals");
   grid.replaceChildren();
   const status = $("#status");
@@ -597,7 +749,8 @@ function renderDeals(deals) {
   for (const d of deals) {
     const node = $("#card").content.cloneNode(true);
     if (d.error_fare) $(".card", node).classList.add("is-error");
-    $(".route", node).textContent = `${d.origin} → ${d.destination}`;
+    $(".route", node).textContent = routeText(d.origin, d.destination);
+    $(".watch-dest", node).addEventListener("click", () => watchDestination(d));
     $(".mode", node).textContent = state.modes[d.mode] ?? d.mode;
     $(".error-fare", node).hidden = !d.error_fare;
     $(".out", node).textContent = fmtDate(d.depart_at);
@@ -617,7 +770,10 @@ function renderDeals(deals) {
 async function loadDeals() {
   $("#status").textContent = "Cargando…";
   try {
-    const { deals } = await api(`/api/deals?${readFilters()}`);
+    const { deals, names } = await api(`/api/deals?${readFilters()}`);
+    state.deals = deals;
+    Object.assign(state.names, names ?? {});
+    fillDestFilter();
     renderDeals(deals);
   } catch (e) {
     $("#status").textContent = `No se pudieron cargar las ofertas (${e.message}).`;
@@ -669,6 +825,12 @@ async function init() {
   $("#cancel-form").addEventListener("click", closeForm);
   $("#watch-form").addEventListener("submit", submitForm);
   for (const r of document.querySelectorAll('input[name="kind"]')) r.addEventListener("change", () => setKind(r.value));
+  for (const r of document.querySelectorAll('input[name="dateMode"]')) r.addEventListener("change", () => setDateMode(r.value));
+  $("#watch-list").addEventListener("submit", refsSubmit);
+  $("#dest-filter").addEventListener("change", (ev) => {
+    ev.stopPropagation(); // filtra en el navegador, sin volver a pedir datos
+    renderDeals(state.deals);
+  });
   $("#watch-list").addEventListener("click", watchAction);
   $("#login-form").addEventListener("submit", (ev) => {
     ev.preventDefault();

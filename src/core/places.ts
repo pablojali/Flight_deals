@@ -253,3 +253,15 @@ export function mergePlaces(local: Place[], remote: Place[], limit = 8): Place[]
   }
   return out;
 }
+
+/** Nombre corto para mostrar junto al código: la ciudad ("Buenos Aires", "Estambul"). */
+export function displayName(p: Place): string {
+  return (p.city ?? p.name).replace(/\s*\(todos los aeropuertos\)\s*/i, "").trim();
+}
+
+const LOCAL_BY_CODE = new Map(LOCAL_PLACES.map((p) => [p.code, p]));
+
+export function localName(code: string): string | null {
+  const p = LOCAL_BY_CODE.get(code.toUpperCase());
+  return p ? displayName(p) : null;
+}

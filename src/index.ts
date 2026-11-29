@@ -1,8 +1,8 @@
 import { MODES, parseOrigins } from "./config";
 import { googleFlightsLink } from "./core/links";
 import { sendTelegram } from "./notify/telegram";
-import { searchPlaces } from "./places";
-import { validateWatch } from "./core/watch";
+import { namesFor, searchPlaces } from "./places";
+import { referenceMedian, referenceThreshold, validateRef, validateWatch } from "./core/watch";
 import { makeSource, runScan } from "./scan";
 import { isoDay, lastRuns, listDeals, routeHistory, type DealRow } from "./storage/db";
 import * as watches from "./storage/watches";
@@ -61,7 +61,8 @@ async function handleApi(req: Request, env: Env, url: URL, ctx?: ExecutionContex
     if (origin && !IATA.test(origin)) return json({ error: "origin inválido" }, 400);
     if (mode && !(mode in MODES)) return json({ error: "mode inválido" }, 400);
     const rows = await listDeals(env.DB, { origin, mode, maxPrice }, new Date());
-    return json({ deals: rows.map(presentDeal) });
+    const names = await namesFor(rows.flatMap((r) => [r.origin, r.destination]), ctx);
+    return json({ deals: rows.map(presentDeal), names });
   }
 
   const hist = path.match(/^\/api\/routes\/([A-Za-z]{3})\/([A-Za-z]{3})$/);
@@ -105,7 +106,7 @@ async function handleApi(req: Request, env: Env, url: URL, ctx?: ExecutionContex
   if (path === "/api/watches" || path.startsWith("/api/watches/")) {
     const denied = checkAdmin(req, env);
     if (denied) return denied;
-    return handleWatches(req, env, path);
+    return handleWatches(req, env, path, ctx);
   }
 
   return json({ error: "no encontrado" }, 404);
@@ -119,10 +120,23 @@ async function readJson(req: Request): Promise<unknown> {
   }
 }
 
-async function handleWatches(req: Request, env: Env, path: string): Promise<Response> {
+/** Alerta + sus precios de referencia y el umbral que generan. */
+async function presentWatch(env: Env, w: watches.Watch) {
+  const refs = await watches.listRefs(env.DB, w.id);
+  const refMedian = referenceMedian(refs.map((r) => r.price));
+  return { ...w, refs, refMedian, refThreshold: referenceThreshold(refMedian, w) };
+}
+
+async function presentWatches(env: Env, list: watches.Watch[], ctx?: ExecutionContext) {
+  const out = await Promise.all(list.map((w) => presentWatch(env, w)));
+  const codes = list.flatMap((w) => [...w.origins, ...w.destinations, ...w.results.flatMap((r) => [r.origin, r.destination])]);
+  return { watches: out, names: await namesFor(codes, ctx) };
+}
+
+async function handleWatches(req: Request, env: Env, path: string, ctx?: ExecutionContext): Promise<Response> {
   const now = new Date();
   if (path === "/api/watches") {
-    if (req.method === "GET") return json({ watches: await watches.listWatches(env.DB) });
+    if (req.method === "GET") return json(await presentWatches(env, await watches.listWatches(env.DB), ctx));
     if (req.method === "POST") {
       const v = validateWatch(await readJson(req), isoDay(now));
       if (!v.ok) return json({ error: v.error }, 400);
@@ -135,12 +149,29 @@ async function handleWatches(req: Request, env: Env, path: string): Promise<Resp
     return json({ error: "método no permitido" }, 405);
   }
 
-  const m = path.match(/^\/api\/watches\/(\d+)(\/(check|history|active))?$/);
+  const m = path.match(/^\/api\/watches\/(\d+)(\/(check|history|active|refs))?(\/(\d+))?$/);
   if (!m) return json({ error: "no encontrado" }, 404);
   const id = Number(m[1]);
   const action = m[3];
+  const subId = m[5] ? Number(m[5]) : null;
   const existing = await watches.getWatch(env.DB, id);
   if (!existing) return json({ error: "alerta no encontrada" }, 404);
+
+  if (action === "refs") {
+    if (req.method === "GET" && subId === null) return json({ refs: await watches.listRefs(env.DB, id) });
+    if (req.method === "POST" && subId === null) {
+      const v = validateRef(await readJson(req), isoDay(now));
+      if (!v.ok) return json({ error: v.error }, 400);
+      await watches.addRef(env.DB, id, v.value, now);
+      return json(await presentWatch(env, existing), 201);
+    }
+    if (req.method === "DELETE" && subId !== null) {
+      await watches.deleteRef(env.DB, id, subId);
+      return json(await presentWatch(env, existing));
+    }
+    return json({ error: "método no permitido" }, 405);
+  }
+  if (subId !== null) return json({ error: "no encontrado" }, 404);
 
   if (!action && req.method === "PUT") {
     const v = validateWatch(await readJson(req), isoDay(now));

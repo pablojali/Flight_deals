@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOCAL_PLACES, mergePlaces, normalizeRemote, searchLocal } from "../src/core/places";
+import { LOCAL_PLACES, displayName, localName, mergePlaces, normalizeRemote, searchLocal } from "../src/core/places";
 
 const codes = (q: string) => searchLocal(q).map((p) => p.code);
 
@@ -48,5 +48,15 @@ describe("normalizeRemote / mergePlaces", () => {
     const local = searchLocal("buenos");
     const merged = mergePlaces(local, normalizeRemote([{ type: "airport", code: "EZE", name: "Pistarini" }, { type: "city", code: "NQN", name: "Neuquén" }]), 4);
     expect(merged.map((p) => p.code)).toEqual(["BUE", "AEP", "EZE", "NQN"]);
+  });
+});
+
+describe("nombres para mostrar", () => {
+  it("usa la ciudad, sin «(todos los aeropuertos)»", () => {
+    expect(localName("SAW")).toBe("Estambul");
+    expect(localName("bue")).toBe("Buenos Aires");
+    expect(localName("MRS")).toBe("Marsella");
+    expect(localName("XXX")).toBeNull();
+    expect(displayName({ code: "NQN", name: "Neuquén", country: "Argentina", type: "city" })).toBe("Neuquén");
   });
 });

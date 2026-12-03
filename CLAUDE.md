@@ -20,4 +20,3 @@ Cloudflare Worker (TypeScript) + D1 + Cron + interfaz estática en `public/`.
 ## Reglas
 - Sin secretos en el repo: van con `wrangler secret put`.
 - Cambios de lógica en `src/core/` llevan test.
-- No usar endpoints no oficiales ni rotar cuentas para saltarse cuotas.

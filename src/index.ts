@@ -9,9 +9,6 @@ import * as watches from "./storage/watches";
 import type { Env } from "./types";
 import { checkWatch, runWatches } from "./watches";
 
-/** Cron de alertas personalizadas (debe coincidir con wrangler.jsonc). */
-const WATCH_CRON = "7 * * * *";
-
 const IATA = /^[A-Z]{3}$/;
 
 function json(data: unknown, status = 200): Response {
@@ -213,8 +210,9 @@ export default {
     return env.ASSETS.fetch(req);
   },
 
-  async scheduled(controller, env, ctx): Promise<void> {
-    const job = controller.cron === WATCH_CRON ? runWatches(env) : runScan(env);
-    ctx.waitUntil(job.then(() => undefined));
+  // Único cron (cada hora): comprobar las alertas. El radar automático ya no se ejecuta solo;
+  // sigue disponible a mano con POST /api/scan.
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(runWatches(env).then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;

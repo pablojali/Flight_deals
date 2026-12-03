@@ -13,19 +13,14 @@
     <div class="wrap top-row">
       <div>
         <h1>Flight Deals</h1>
-        <p class="sub">Vuelos baratos desde el sur de Francia</p>
+        <p class="sub">Elige destinos y fechas: te aviso por Telegram cuando haya un buen precio</p>
       </div>
       <button type="button" class="link-btn" id="logout" hidden>Cerrar sesión</button>
     </div>
-    <nav class="wrap tabs" role="tablist" aria-label="Secciones">
-      <button type="button" role="tab" class="tab" id="tab-watches" aria-controls="panel-watches" aria-selected="true">Mis alertas</button>
-      <button type="button" role="tab" class="tab" id="tab-radar" aria-controls="panel-radar" aria-selected="false">Radar automático</button>
-    </nav>
   </header>
 
   <main class="wrap">
-    <!-- ───────────── MIS ALERTAS ───────────── -->
-    <section id="panel-watches" role="tabpanel" aria-labelledby="tab-watches">
+        <section id="panel-watches">
       <form class="panel login" id="login-form" hidden>
         <p>Introduce tu contraseña de admin (<code>ADMIN_TOKEN</code>) para ver y crear alertas.</p>
         <div class="row">
@@ -48,91 +43,62 @@
         <form class="panel watch-form" id="watch-form" hidden novalidate>
           <h2 id="form-title">Nueva alerta</h2>
 
-          <div class="segmented" role="radiogroup" aria-label="Tipo de viaje">
-            <label><input type="radio" name="kind" value="europe" checked><span>Europa low-cost<small>solo directos</small></span></label>
-            <label><input type="radio" name="kind" value="longhaul"><span>Larga distancia<small>con escalas</small></span></label>
+          <div class="field">
+            <span class="step">1. ¿Adónde quieres ir?</span>
+            <div class="chips" id="dest-chips"></div>
+            <div class="place-search" id="dest-search">
+              <input type="search" class="place-q" placeholder="Escribe una ciudad o país: Lisboa, Buenos Aires…" aria-label="Buscar destino" autocomplete="off">
+              <ul class="place-results" hidden></ul>
+            </div>
+            <small class="hint">Hasta 4 destinos. Para Argentina elige «Buenos Aires (todos los aeropuertos)».</small>
           </div>
 
-          <label class="field"><span>Nombre <span class="muted">(opcional)</span></span>
-            <input type="text" name="name" maxlength="60" placeholder="p. ej. Navidad en Argentina">
-          </label>
+          <fieldset class="field">
+            <legend class="step">2. ¿Desde dónde sales?</legend>
+            <div class="chips" id="origin-chips"></div>
+            <div class="place-search" id="origin-search">
+              <input type="search" class="place-q" placeholder="Añadir otro aeropuerto: Barcelona, Madrid…" aria-label="Añadir aeropuerto de salida" autocomplete="off">
+              <ul class="place-results" hidden></ul>
+            </div>
+            <small class="hint">Para vuelos largos suele salir más barato desde Barcelona, Madrid o París.</small>
+          </fieldset>
 
           <fieldset class="field">
-            <legend>Salida desde</legend>
-            <div class="chips" id="origin-chips"></div>
-            <input type="text" name="extraOrigins" id="extra-origins" placeholder="Otros aeropuertos: BCN, MAD, PAR…" aria-label="Otros aeropuertos de salida">
-            <div class="place-search" data-target="extra-origins">
-              <input type="search" class="place-q" placeholder="🔍 Buscar por ciudad: Barcelona…" aria-label="Buscar aeropuerto de salida por nombre" autocomplete="off">
-              <ul class="place-results" hidden></ul>
+            <legend class="step">3. ¿Cuándo puedes viajar?</legend>
+            <div class="grid-2">
+              <label class="field sub-field">Puedo salir a partir del
+                <input type="date" name="fromDate" required>
+              </label>
+              <label class="field sub-field">Tengo que estar de vuelta el
+                <input type="date" name="toDate" required>
+              </label>
+            </div>
+            <div class="nights">
+              <span>Viaje de</span>
+              <input type="number" name="nightsMin" min="0" max="60" step="1" inputmode="numeric" aria-label="Noches mínimas">
+              <span>a</span>
+              <input type="number" name="nightsMax" min="0" max="60" step="1" inputmode="numeric" aria-label="Noches máximas">
+              <span>noches</span>
             </div>
           </fieldset>
 
-          <div class="field">
-            <label for="dest-input">Destino</label>
-            <input type="text" name="destinations" id="dest-input" autocomplete="off">
-            <div class="place-search" data-target="dest-input">
-              <input type="search" class="place-q" placeholder="🔍 Buscar ciudad o país: Buenos Aires…" aria-label="Buscar destino por nombre" autocomplete="off">
-              <ul class="place-results" hidden></ul>
-            </div>
-            <small class="hint" id="dest-hint"></small>
-          </div>
-
-          <div class="segmented" role="radiogroup" aria-label="Fechas">
-            <label><input type="radio" name="dateMode" value="fixed" checked><span>Fechas concretas<small>ida y vuelta ± días</small></span></label>
-            <label><input type="radio" name="dateMode" value="flexible"><span>Fechas flexibles<small>vigilar durante meses</small></span></label>
-          </div>
-
-          <div class="grid-3" id="flex-dates" hidden>
-            <label class="field">Vigilar los próximos
-              <select name="horizonMonths"></select>
-            </label>
-            <label class="field">Noches mínimas
-              <input type="number" name="nightsMin" min="0" max="60" step="1" inputmode="numeric">
-            </label>
-            <label class="field">Noches máximas
-              <input type="number" name="nightsMax" min="0" max="60" step="1" inputmode="numeric">
-            </label>
-          </div>
-
-          <div class="grid-2" id="fixed-dates">
-            <fieldset class="field">
-              <legend>Ida</legend>
-              <div class="row">
-                <input type="date" name="departDate" required aria-label="Fecha de ida">
-                <select name="departFlex" aria-label="Margen de días en la ida"></select>
-              </div>
-            </fieldset>
-            <fieldset class="field">
-              <legend>Vuelta</legend>
-              <div class="row">
-                <input type="date" name="returnDate" required aria-label="Fecha de vuelta">
-                <select name="returnFlex" aria-label="Margen de días en la vuelta"></select>
-              </div>
-            </fieldset>
-          </div>
-
           <div class="grid-2">
-            <label class="field">Precio máximo ida y vuelta (€)
-              <input type="number" name="maxPrice" min="1" max="20000" step="1" inputmode="numeric" placeholder="Vacío = avisar de nuevos mínimos">
+            <label class="field"><span class="step">4. Avísame si cuesta menos de</span>
+              <input type="number" name="maxPrice" min="1" max="20000" step="1" inputmode="numeric" placeholder="€ ida y vuelta (opcional)">
+              <small class="hint">Vacío: te aviso cada vez que aparezca un precio más bajo que el anterior.</small>
             </label>
-            <label class="field">Avisar si baja de mis precios de referencia
-              <select name="refDiscount">
-                <option value="10">un 10 %</option>
-                <option value="15" selected>un 15 %</option>
-                <option value="20">un 20 %</option>
-                <option value="25">un 25 %</option>
-                <option value="30">un 30 %</option>
-              </select>
-              <small class="hint">Apunta tus precios de referencia en la tarjeta de la alerta, una vez creada.</small>
-            </label>
-            <label class="field" id="stops-field" hidden>Escalas máximas
+            <label class="field"><span class="step">Escalas</span>
               <select name="maxStops">
-                <option value="1" selected>Hasta 1 escala</option>
+                <option value="0">Solo vuelos directos</option>
+                <option value="1">Hasta 1 escala</option>
                 <option value="2">Hasta 2 escalas</option>
-                <option value="0">Solo directos</option>
               </select>
             </label>
           </div>
+
+          <label class="field"><span>Nombre de la alerta <span class="hint">(opcional)</span></span>
+            <input type="text" name="name" maxlength="60" placeholder="p. ej. Navidad en Argentina">
+          </label>
 
           <p class="error" id="form-error" hidden></p>
           <div class="row end">
@@ -145,60 +111,7 @@
       </div>
     </section>
 
-    <!-- ───────────── RADAR ───────────── -->
-    <section id="panel-radar" role="tabpanel" aria-labelledby="tab-radar" hidden>
-      <p class="muted intro">Vuelos directos que están claramente por debajo de su precio habitual. Se actualiza solo cada pocas horas.</p>
-      <form class="filters" id="filters" aria-label="Filtros">
-        <label>Salida
-          <select name="origin" id="origin"><option value="">Todos</option></select>
-        </label>
-        <label>Tipo de viaje
-          <select name="mode" id="mode"><option value="">Todos</option></select>
-        </label>
-        <label>Destino
-          <select id="dest-filter"><option value="">Todos</option></select>
-        </label>
-        <label>Precio máx.
-          <select name="maxPrice" id="maxPrice">
-            <option value="">Sin límite</option>
-            <option value="50">50 €</option>
-            <option value="80">80 €</option>
-            <option value="120">120 €</option>
-            <option value="200">200 €</option>
-          </select>
-        </label>
-        <button type="button" class="btn" id="scan-btn">Escanear ahora</button>
-      </form>
-      <pre class="admin-out" id="scan-out" hidden></pre>
-
-      <p class="muted status" id="status" role="status">Cargando…</p>
-      <section class="grid" id="deals" aria-live="polite"></section>
-    </section>
   </main>
-
-  <template id="card">
-    <article class="card">
-      <div class="card-head">
-        <span class="route"></span>
-        <span class="badge mode"></span>
-      </div>
-      <p class="error-fare" hidden>¿Tarifa errónea? Compruébala rápido</p>
-      <dl class="times">
-        <div><dt>Ida</dt><dd class="out"></dd></div>
-        <div><dt>Vuelta</dt><dd class="back"></dd></div>
-      </dl>
-      <p class="hours"></p>
-      <div class="price-row">
-        <span class="price"></span>
-        <span class="normal"></span>
-      </div>
-      <div class="links">
-        <a class="btn primary buy" target="_blank" rel="noopener">Ver oferta</a>
-        <a class="btn gf" target="_blank" rel="noopener">Google Flights</a>
-      </div>
-      <button type="button" class="btn sm watch-dest">🔔 Vigilar este destino</button>
-    </article>
-  </template>
 
   <template id="watch-card">
     <article class="panel watch">

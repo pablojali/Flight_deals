@@ -227,3 +227,54 @@ describe("precios de referencia", () => {
     expect(validateRef({ price: 800, seenOn: "2027-01-01" }, TODAY).ok).toBe(false);
   });
 });
+
+describe("modo periodo disponible (range)", () => {
+  const range: WatchInput = {
+    ...argentina,
+    name: "Argentina",
+    dateMode: "range",
+    origins: ["MRS"],
+    destinations: ["BUE"],
+    departDate: "2027-01-10",
+    returnDate: "2027-03-15",
+    departFlex: 0,
+    returnFlex: 0,
+    nightsMin: 14,
+    nightsMax: 28,
+    maxStops: 1,
+  };
+
+  it("valida y planifica un mes por cada mes con salidas posibles", async () => {
+    const v = validateWatch({ ...range, nightsMin: "14", nightsMax: "28" }, TODAY);
+    expect(v.ok && v.value.dateMode).toBe("range");
+    // última salida posible = 15/03 − 14 noches = 01/03
+    expect(planQueries(range, TODAY).map((q) => q.departure)).toEqual(["2027-01", "2027-02", "2027-03"]);
+    expect(planQueries(range, TODAY).every((q) => q.return === undefined)).toBe(true);
+  });
+
+  it("rechaza periodos imposibles", () => {
+    expect(validateWatch({ ...range, returnDate: "2027-01-05" }, TODAY).ok).toBe(false);
+    expect(validateWatch({ ...range, returnDate: "2027-01-20" }, TODAY).ok).toBe(false); // no caben 14 noches
+    expect(validateWatch({ ...range, departDate: "2026-01-01", returnDate: "2026-11-20" }, TODAY).ok).toBe(false); // ya pasó
+  });
+
+  it("solo acepta viajes dentro del periodo y con las noches pedidas", () => {
+    const ok = offer({ departAt: "2027-01-12T10:00:00+01:00", returnAt: "2027-01-30T10:00:00-03:00", transfers: 1, returnTransfers: 1 });
+    const tooEarly = offer({ departAt: "2027-01-08T10:00:00+01:00", returnAt: "2027-01-25T10:00:00-03:00" });
+    const tooLate = offer({ departAt: "2027-03-05T10:00:00+01:00", returnAt: "2027-03-20T10:00:00-03:00" });
+    const tooShort = offer({ departAt: "2027-02-01T10:00:00+01:00", returnAt: "2027-02-08T10:00:00-03:00" });
+    expect(collectMatches([ok, tooEarly, tooLate, tooShort], range, TODAY).map((m) => m.departAt)).toEqual([ok.departAt]);
+  });
+
+  it("caduca cuando ya no caben las noches mínimas", () => {
+    expect(isExpired(range, TODAY)).toBe(false);
+    expect(isExpired(range, "2027-03-01")).toBe(true);
+  });
+
+  it("nombre automático con ciudades", async () => {
+    const { autoWatchName } = await import("../src/core/watch");
+    const names: Record<string, string> = { MRS: "Marsella", BUE: "Buenos Aires" };
+    expect(autoWatchName(["MRS"], ["BUE"])).toBe("MRS → BUE");
+    expect(autoWatchName(["MRS"], ["BUE"], (c) => names[c] ?? c)).toBe("Marsella → Buenos Aires");
+  });
+});

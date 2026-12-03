@@ -33,3 +33,20 @@ describe("sendTelegram", () => {
     expect(String(err)).not.toContain("SECRET");
   });
 });
+
+describe("formatWatchMessage", () => {
+  it("muestra ciudades en lugar de códigos IATA", async () => {
+    const { formatWatchMessage } = await import("../src/notify/telegram");
+    const msg = formatWatchMessage(
+      "Marsella → Buenos Aires",
+      { origin: "MRS", destination: "EZE", price: 780, currency: "EUR", airline: "IB", departAt: "2027-01-12T10:00:00+01:00", returnAt: "2027-01-30T10:00:00-03:00", transfers: 1, returnTransfers: 1, link: "" },
+      "under_max",
+      { maxPrice: 800, refMedian: null },
+      { MRS: "Marsella", EZE: "Buenos Aires" },
+    );
+    expect(msg).toContain("<b>Marsella → Buenos Aires</b>");
+    const visible = msg.replace(/<a href="[^"]*">/g, ""); // los enlaces sí llevan códigos
+    expect(visible).not.toContain("MRS");
+    expect(visible).not.toContain("EZE");
+  });
+});

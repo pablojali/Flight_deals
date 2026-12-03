@@ -4,8 +4,12 @@ import { median } from "./baseline";
 import { localDate, tripKey } from "./trip";
 
 export type WatchKind = "europe" | "longhaul";
-/** fixed = fechas concretas ± días; flexible = cualquier fecha en los próximos N meses. */
-export type DateMode = "fixed" | "flexible";
+/**
+ * range = "estoy disponible del X al Y, viaje de N a M noches" (el modo de la interfaz);
+ * fixed = fechas concretas ± días; flexible = cualquier fecha en los próximos N meses
+ * (los dos últimos se mantienen para alertas antiguas).
+ */
+export type DateMode = "range" | "fixed" | "flexible";
 
 /** Lo que el usuario define en el formulario. */
 export interface WatchInput {
@@ -15,12 +19,12 @@ export interface WatchInput {
   origins: string[];
   /** Vacío = cualquier destino (sólo Europa). */
   destinations: string[];
-  // Modo fijo
+  // Modo fijo: ida/vuelta. Modo range: primer y último día disponible.
   departDate: string; // YYYY-MM-DD ("" en modo flexible)
   departFlex: number; // ± días
   returnDate: string;
   returnFlex: number;
-  // Modo flexible
+  // Modo flexible (y noches también en modo range)
   horizonMonths: number;
   nightsMin: number;
   nightsMax: number;
@@ -110,6 +114,38 @@ function flexibleEnd(w: WatchInput, today: string): string {
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
 
+/** Meses (YYYY-MM) entre dos fechas, ambos incluidos. */
+export function monthsBetween(from: string, to: string): string[] {
+  if (to < from) return [];
+  const [y, m] = from.split("-").map(Number) as [number, number];
+  const out: string[] = [];
+  for (let i = 0; ; i++) {
+    const month = new Date(Date.UTC(y, m - 1 + i, 1)).toISOString().slice(0, 7);
+    if (month > to.slice(0, 7)) return out;
+    out.push(month);
+  }
+}
+
+/** Primer y último día de salida posibles en modo range (desde mañana como pronto). */
+export function rangeDepartures(w: WatchInput, today: string): { first: string; last: string } {
+  const tomorrow = addDays(today, 1);
+  return {
+    first: w.departDate > tomorrow ? w.departDate : tomorrow,
+    last: addDays(w.returnDate, -w.nightsMin),
+  };
+}
+
+function rangeMonths(w: WatchInput, today: string): string[] {
+  const { first, last } = rangeDepartures(w, today);
+  return monthsBetween(first, last);
+}
+
+/** Nombre automático: "Marsella, Montpellier → Buenos Aires" (o con códigos si no hay nombres). */
+export function autoWatchName(origins: string[], destinations: string[], nameOf: (code: string) => string = (c) => c): string {
+  const list = (codes: string[]) => [...new Set(codes.map(nameOf))].join(", ");
+  return `${list(origins)} → ${destinations.length ? list(destinations) : "cualquier destino"}`;
+}
+
 /** Consultas a la fuente necesarias para comprobar la alerta. */
 export function planQueries(w: WatchInput, today: string): SearchQuery[] {
   const dests = w.destinations.length ? w.destinations : [undefined];
@@ -117,7 +153,9 @@ export function planQueries(w: WatchInput, today: string): SearchQuery[] {
   const out: SearchQuery[] = [];
   for (const origin of w.origins)
     for (const destination of dests) {
-      if (w.dateMode === "flexible") {
+      if (w.dateMode === "range") {
+        for (const departure of rangeMonths(w, today)) out.push({ origin, destination, departure, directOnly });
+      } else if (w.dateMode === "flexible") {
         for (const departure of monthsAhead(today, w.horizonMonths)) out.push({ origin, destination, departure, directOnly });
       } else {
         for (const departure of monthsInWindow(w.departDate, w.departFlex))
@@ -135,7 +173,7 @@ export function validateWatch(raw: unknown, today: string): Validation {
   const r = raw as Record<string, unknown>;
 
   const kind: WatchKind = r.kind === "longhaul" ? "longhaul" : "europe";
-  const dateMode: DateMode = r.dateMode === "flexible" ? "flexible" : "fixed";
+  const dateMode: DateMode = r.dateMode === "flexible" ? "flexible" : r.dateMode === "range" ? "range" : "fixed";
   const origins = iataList(r.origins);
   if (!origins || origins.length === 0) return { ok: false, error: "elige al menos un aeropuerto de salida (códigos IATA de 3 letras)" };
   if (origins.length > WATCH_LIMITS.maxOrigins) return { ok: false, error: `máximo ${WATCH_LIMITS.maxOrigins} aeropuertos de salida` };
@@ -153,7 +191,21 @@ export function validateWatch(raw: unknown, today: string): Validation {
   let nightsMin = 0;
   let nightsMax = 0;
 
-  if (dateMode === "fixed") {
+  if (dateMode === "range") {
+    if (!isValidDate(r.departDate) || !isValidDate(r.returnDate)) return { ok: false, error: "indica entre qué fechas puedes viajar" };
+    if (r.returnDate <= r.departDate) return { ok: false, error: "la fecha final debe ser posterior a la inicial" };
+    const nmin = intIn(r.nightsMin, 0, WATCH_LIMITS.maxNights, kind === "longhaul" ? 10 : 2);
+    const nmax = intIn(r.nightsMax, 0, WATCH_LIMITS.maxNights, kind === "longhaul" ? 30 : 7);
+    if (nmin === null || nmax === null || nmin > nmax) return { ok: false, error: `duración del viaje inválida (0–${WATCH_LIMITS.maxNights} noches, mínimo ≤ máximo)` };
+    departDate = r.departDate;
+    returnDate = r.returnDate;
+    nightsMin = nmin;
+    nightsMax = nmax;
+    const { first, last } = rangeDepartures({ departDate, returnDate, nightsMin } as WatchInput, today);
+    if (last < first) return { ok: false, error: `no caben ${nightsMin} noches entre esas fechas (o ya han pasado)` };
+    if (monthsBetween(first, last).length > WATCH_LIMITS.maxHorizonMonths)
+      return { ok: false, error: `el periodo no puede abarcar más de ${WATCH_LIMITS.maxHorizonMonths} meses` };
+  } else if (dateMode === "fixed") {
     if (!isValidDate(r.departDate) || !isValidDate(r.returnDate)) return { ok: false, error: "fechas inválidas" };
     const df = intIn(r.departFlex, 0, WATCH_LIMITS.maxFlexDays, 0);
     const rf = intIn(r.returnFlex, 0, WATCH_LIMITS.maxFlexDays, 0);
@@ -188,7 +240,7 @@ export function validateWatch(raw: unknown, today: string): Validation {
   const refDiscount = intIn(r.refDiscount, 5, 60, 15);
   if (refDiscount === null) return { ok: false, error: "el % bajo tu referencia debe estar entre 5 y 60" };
 
-  const autoName = `${origins.join(", ")} → ${destinations.length ? destinations.join(", ") : "cualquier destino"}`;
+  const autoName = autoWatchName(origins, destinations);
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 60) : autoName;
 
   const value: WatchInput = {
@@ -210,7 +262,7 @@ export function validateWatch(raw: unknown, today: string): Validation {
   };
   const queries = planQueries(value, today).length;
   if (queries > WATCH_LIMITS.maxQueries) {
-    const hint = dateMode === "flexible" ? "reduce aeropuertos, destinos o meses" : "reduce aeropuertos o destinos";
+    const hint = dateMode === "fixed" ? "reduce aeropuertos o destinos" : "reduce aeropuertos, destinos o el periodo";
     return { ok: false, error: `demasiadas combinaciones (${queries} búsquedas, máximo ${WATCH_LIMITS.maxQueries}): ${hint}` };
   }
   return { ok: true, value };
@@ -221,6 +273,10 @@ export function matchesWatch(o: Offer, w: WatchInput, today: string): boolean {
   if (o.transfers > w.maxStops || o.returnTransfers > w.maxStops) return false;
   const dep = localDate(o.departAt);
   const ret = localDate(o.returnAt);
+  if (w.dateMode === "range") {
+    const nights = daysBetween(dep, ret);
+    return dep > today && dep >= w.departDate && ret <= w.returnDate && nights >= w.nightsMin && nights <= w.nightsMax;
+  }
   if (w.dateMode === "flexible") {
     const nights = daysBetween(dep, ret);
     return dep > today && dep <= flexibleEnd(w, today) && nights >= w.nightsMin && nights <= w.nightsMax;
@@ -304,9 +360,16 @@ export function pickAlerts(
   return cheapest.price <= bestAlerted * drop ? [{ match: cheapest, reason: "new_low" }] : [];
 }
 
-/** Una alerta de fechas fijas caduca cuando pasa su ventana de ida; las flexibles no caducan. */
+/**
+ * Caduca cuando ya no es posible salir: fechas fijas al pasar la ventana de ida,
+ * periodo disponible cuando no caben las noches mínimas; las flexibles no caducan.
+ */
 export function isExpired(w: WatchInput, today: string): boolean {
   if (w.dateMode === "flexible") return false;
+  if (w.dateMode === "range") {
+    const { first, last } = rangeDepartures(w, today);
+    return last < first;
+  }
   return addDays(w.departDate, w.departFlex) < today;
 }
 
@@ -339,7 +402,11 @@ export function buildCalendar(offers: Offer[], w: WatchInput, today: string): Pr
   let months: string[];
   let nightsMin: number;
   let nightsMax: number;
-  if (w.dateMode === "flexible") {
+  if (w.dateMode === "range") {
+    months = rangeMonths(w, today);
+    nightsMin = w.nightsMin;
+    nightsMax = w.nightsMax;
+  } else if (w.dateMode === "flexible") {
     months = monthsAhead(today, w.horizonMonths);
     nightsMin = w.nightsMin;
     nightsMax = w.nightsMax;
@@ -357,6 +424,7 @@ export function buildCalendar(offers: Offer[], w: WatchInput, today: string): Pr
     if (!months.includes(date.slice(0, 7))) continue;
     if (o.transfers > w.maxStops || o.returnTransfers > w.maxStops) continue;
     const nights = daysBetween(date, localDate(o.returnAt));
+    if (w.dateMode === "range" && (date < w.departDate || localDate(o.returnAt) > w.returnDate)) continue;
     if (nights < nightsMin || nights > nightsMax) continue;
     const prev = best.get(date);
     if (prev && prev.price <= o.price) continue;

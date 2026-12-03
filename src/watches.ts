@@ -1,5 +1,6 @@
-import { buildCalendar, collectMatches, isExpired, pickAlerts, planQueries, referenceMedian, WATCH_LIMITS } from "./core/watch";
+import { autoWatchName, buildCalendar, collectMatches, isExpired, pickAlerts, planQueries, referenceMedian, WATCH_LIMITS } from "./core/watch";
 import { formatWatchMessage, sendTelegram } from "./notify/telegram";
+import { namesFor } from "./places";
 import { makeSource } from "./scan";
 import { SourceError, type FlightSource } from "./sources/types";
 import { isoDay } from "./storage/db";
@@ -40,9 +41,15 @@ export async function checkWatch(env: Env, w: store.Watch, source: FlightSource,
     const refMedian = referenceMedian((await store.listRefs(env.DB, w.id)).map((r) => r.price));
     const toSend = pickAlerts(matches, w, await store.alertedPrices(env.DB, w.id), refMedian);
     const sent = [];
+    const names = toSend.length
+      ? await namesFor([...w.origins, ...w.destinations, ...toSend.flatMap((a) => [a.match.origin, a.match.destination])])
+      : {};
+    // Las alertas con nombre automático ("MRS → BUE") se muestran con ciudades.
+    const title = w.name === autoWatchName(w.origins, w.destinations) ? autoWatchName(w.origins, w.destinations, (c) => names[c] ?? c) : w.name;
     for (const { match, reason } of toSend) {
       try {
-        await sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, formatWatchMessage(w.name, match, reason, { maxPrice: w.maxPrice, refMedian }));
+        const html = formatWatchMessage(title, match, reason, { maxPrice: w.maxPrice, refMedian }, names);
+        await sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, html);
         sent.push(match);
       } catch (e) {
         console.error(JSON.stringify({ event: "watch_telegram_error", id: w.id, error: String(e) }));

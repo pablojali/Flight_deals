@@ -59,8 +59,10 @@ export function formatWatchMessage(
   m: { origin: string; destination: string; price: number; currency: string; airline: string; departAt: string; returnAt: string; transfers: number; returnTransfers: number; link: string },
   reason: "under_max" | "below_ref" | "new_low",
   info: { maxPrice: number | null; refMedian: number | null },
+  names: Record<string, string> = {},
 ): string {
   const name = escapeHtml(watchName);
+  const city = (code: string) => escapeHtml(names[code] ?? code);
   const head =
     reason === "under_max"
       ? `🔔 <b>${name}</b>: por debajo de ${info.maxPrice} ${m.currency}`
@@ -73,7 +75,7 @@ export function formatWatchMessage(
   return [
     head,
     "",
-    `<b>${m.origin} → ${m.destination}</b>  ${escapeHtml(m.airline)}`,
+    `<b>${city(m.origin)} → ${city(m.destination)}</b>  ${escapeHtml(m.airline)}`,
     `🛫 ${prettyDate(m.departAt)} ${localTime(m.departAt)} (${stops(m.transfers)})`,
     `🛬 vuelta ${prettyDate(m.returnAt)} ${localTime(m.returnAt)} (${stops(m.returnTransfers)})`,
     `💶 <b>${m.price} ${m.currency}</b> ida y vuelta`,

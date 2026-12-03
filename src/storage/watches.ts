@@ -56,7 +56,7 @@ export function rowToWatch(r: WatchRow): Watch {
     id: r.id,
     name: r.name,
     kind: r.kind as WatchKind,
-    dateMode: (r.date_mode === "flexible" ? "flexible" : "fixed") as DateMode,
+    dateMode: (r.date_mode === "flexible" || r.date_mode === "range" ? r.date_mode : "fixed") as DateMode,
     origins: csv(r.origins),
     destinations: csv(r.destinations),
     departDate: r.depart_date,
